@@ -1,0 +1,87 @@
+Option Explicit
+
+#If VBA7 Then
+    Private Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal dwMilliseconds As Long)
+#Else
+    Private Declare Sub Sleep Lib "kernel32" (ByVal dwMilliseconds As Long)
+#End If
+
+Sub Tisk()
+    ' --- DEKLARACE ---
+    Dim scanFrame As New ElementScanCriteria
+    Dim enumFrame As ElementEnumerator
+    Dim oFrames() As Element, oFrame As Element
+    
+    Dim desktopPath As String, baseName As String, finalPath As String
+    Dim i As Long
+    
+    ' --- 1. ZÍSKÁNÍ CESTY ---
+    desktopPath = Environ("USERPROFILE") & "\Desktop\Tisk\"
+    
+    If Dir(desktopPath, vbDirectory) = "" Then MkDir desktopPath
+    
+    baseName = ActiveDesignFile.Name
+    If InStrRev(baseName, ".") > 0 Then baseName = Left(baseName, InStrRev(baseName, ".") - 1)
+    
+    ' --- 2. HLEDÁNÍ RÁMŮ ---
+    On Error Resume Next
+    If ActiveDesignFile.Levels("05_vykres") Is Nothing Then
+        MsgBox "Chybí vrstva 05_vykres", vbCritical
+        Exit Sub
+    End If
+    On Error GoTo 0
+    
+    scanFrame.ExcludeAllLevels
+    scanFrame.IncludeLevel ActiveDesignFile.Levels("05_vykres")
+    scanFrame.ExcludeAllTypes
+    scanFrame.IncludeType msdElementTypeCellHeader
+    
+    Set enumFrame = ActiveModelReference.Scan(scanFrame)
+    oFrames = enumFrame.BuildArrayFromContents
+    
+    If UBound(oFrames) < LBound(oFrames) Then
+        MsgBox "Žádné rámy k tisku.", vbInformation
+        Exit Sub
+    End If
+
+    ' --- 3. PŘEPIS SYSTÉMOVÉ PROMĚNNÉ ---
+    ActiveWorkspace.AddConfigurationVariable "MS_PLTFILES", desktopPath, True
+    
+    ' --- 4. TISKOVÝ CYKLUS ---
+    For i = LBound(oFrames) To UBound(oFrames)
+        Set oFrame = oFrames(i)
+        
+        finalPath = desktopPath & baseName & "_" & i & ".pdf"
+        
+        On Error Resume Next: Kill finalPath: On Error GoTo 0
+        
+        CadInputQueue.SendKeyin "place fence block"
+        CadInputQueue.SendDataPoint oFrame.Range.Low
+        CadInputQueue.SendDataPoint oFrame.Range.High
+        
+        CadInputQueue.SendKeyin "print driver #pdf_TCZ.pltcfg"
+        CadInputQueue.SendKeyin "print output " & Chr(34) & finalPath & Chr(34)
+        CadInputQueue.SendKeyin "print papername ISO A3"
+        CadInputQueue.SendKeyin "print scale 0.5"
+        CadInputQueue.SendKeyin "print boundary fence"
+        CadInputQueue.SendKeyin "print execute"
+        
+        Sleep 500 ' Pauza 0,5 sekundy
+        DoEvents
+    Next i
+    
+    ' --- 5. ÚKLID A SPUŠTĚNÍ PYTHON SKRIPTU ---
+    ActiveWorkspace.RemoveConfigurationVariable "MS_PLTFILES"
+    
+    Dim pythonScriptPath As String
+    pythonScriptPath = "C:\python aplikace\pdf.py"
+    
+    If Dir(pythonScriptPath) <> "" Then
+        Shell "python " & Chr(34) & pythonScriptPath & Chr(34), vbHide
+    Else
+        MsgBox "Skript " & pythonScriptPath & " nebyl nalezen!", vbCritical
+    End If
+    
+    MsgBox "Tisky dokončeny. Spouštím Python skript pro přejmenování.", vbInformation
+End Sub
+
